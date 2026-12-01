@@ -11,7 +11,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   qa:
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.55 has no browser builds for ubuntu-latest (26.04).
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
       SHA: ${{ github.event.pull_request.head.sha }}
