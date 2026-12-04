@@ -11,7 +11,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   qa:
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.55 has no browser builds for ubuntu-latest (26.04).
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
       SHA: ${{ github.event.pull_request.head.sha }}
@@ -30,12 +31,23 @@ jobs:
           while [ "$(date +%s)" -lt "$deadline" ]; do
             url=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${SHA}/statuses" \
               --jq '[.[] | select(.context=="deco/preview" and .state=="success" and (.target_url // "") != "")][0].target_url // empty' 2>/dev/null || true)
+            status_url=$url
             url=${url:-$fallback}
             url=${url%/}
-            version=$(curl -sS -o /dev/null -D - "$url/" --max-time 30 \
-              | tr -d '\r' | awk -F': ' 'tolower($1)=="x-cache-version"{print $2}' || true)
-            echo "$url -> x-cache-version=${version:-<none>} (want $SHA)"
+            headers=$(curl -sS -o /dev/null -D - "$url/" --max-time 30 | tr -d '\r' || true)
+            code=$(printf '%s\n' "$headers" | awk 'toupper($1) ~ /^HTTP/{print $2; exit}')
+            version=$(printf '%s\n' "$headers" | awk -F': ' 'tolower($1)=="x-cache-version"{print $2}')
+            echo "$url -> HTTP ${code:-<none>}, x-cache-version=${version:-<none>} (want $SHA)"
             if [ "$version" = "$SHA" ]; then
+              echo "url=$url" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            # X-Cache-Version is only set on responses that go through the edge
+            # cache; a degraded page (X-Deco-Degraded: a section loader failed)
+            # never gets it. Then trust deco/preview's success status, which is
+            # per-commit, as long as its URL answers.
+            if [ -z "$version" ] && [ -n "$status_url" ] && [ "${code:-0}" -ge 200 ] && [ "${code:-0}" -lt 500 ]; then
+              echo "No x-cache-version; deco/preview reports $SHA ready at $url"
               echo "url=$url" >> "$GITHUB_OUTPUT"
               exit 0
             fi
